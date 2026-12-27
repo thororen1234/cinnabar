@@ -1,6 +1,12 @@
 use {
-    super::MenuRuntime,
+    super::{MenuRuntime, reconnect::FULL_GAME_RETRIES},
+    client_state::SessionStatus,
     launcher::menu::{MenuAction, MenuScreen},
+};
+
+const CONNECTING: SessionStatus = SessionStatus {
+    connecting: true,
+    owns_directory: false,
 };
 
 #[cfg(feature = "developer-control")]
@@ -225,7 +231,7 @@ fn dismiss_and_escape_return_to_the_origin_without_a_stale_retry() {
 #[test]
 fn featured_presence_survives_join_adoption_and_clears_on_transfer() {
     let mut menu = MenuRuntime::new(true, 2, "Player".into());
-    menu.request_featured_connect("example.invalid".into());
+    menu.request_server_connect("example.invalid".into(), true);
     let mut intent = menu.take_join_intent().unwrap();
     menu.remember_retry_target(&intent);
     assert!(menu.presence_is_featured());
@@ -269,5 +275,131 @@ fn remote_failure_projects_an_oreui_reason_and_keeps_navigation_actions() {
         menu.show_join_failure(from_server(reason));
         menu.go_back();
         assert!(menu.view().disconnect_message.is_none());
+    }
+}
+
+#[test]
+fn full_game_reselects_the_original_experience_after_a_transfer() {
+    let mut menu = MenuRuntime::new(true, 2, "Player".into());
+    menu.activate(MenuAction::Navigate(MenuScreen::Servers));
+    let address = format!("{}example", launcher::menu::EXPERIENCE_ADDRESS_PREFIX);
+    menu.catalog.featured = vec![super::MenuServerCard {
+        name: "Snowball Showdown".into(),
+        address: address.clone(),
+        caption: String::new(),
+        image_path: String::new(),
+        icon: None,
+    }]
+    .into();
+    menu.activate(MenuAction::PlayFeatured(0));
+    let mut intent = menu.take_join_intent().unwrap();
+    let error = client_session::session_failure_display(
+        "Server disconnected during login",
+        Some(&protocol::ServerDisconnectEvent {
+            reason: "Kicked".into(),
+            message: Some("Kicked whilst connecting to va09d: This game is full".into()),
+            filtered_message: None,
+        }),
+    );
+    for _ in 0..FULL_GAME_RETRIES {
+        menu.remember_retry_target(&intent);
+        menu.observe_session(CONNECTING);
+        intent.address = "backend.invalid:19132".into();
+        intent.requires_server_trust = true;
+        menu.remember_retry_target(&intent);
+        assert!(menu.absorb_session_failure(&error));
+        menu.observe_session(Default::default());
+        assert!(menu.view().disconnect_message.is_none());
+        intent = menu.take_join_intent().expect("fresh server assignment");
+        assert_eq!(intent.address, address);
+        assert!(!intent.requires_server_trust);
+        assert!(menu.presence_is_featured());
+    }
+    intent.address = "last-backend.invalid:19132".into();
+    intent.requires_server_trust = true;
+    menu.remember_retry_target(&intent);
+    menu.observe_session(CONNECTING);
+    assert!(menu.absorb_session_failure(&error));
+    menu.observe_session(Default::default());
+    assert!(menu.take_join_intent().is_none());
+    assert_eq!(
+        menu.view().disconnect_message.as_deref(),
+        Some(error.as_str())
+    );
+    assert!(menu.view().can_reconnect);
+    menu.activate(MenuAction::Reconnect);
+    let retry = menu.take_join_intent().unwrap();
+    assert_eq!(retry.address, address);
+    assert!(!retry.requires_server_trust);
+    menu.observe_session(CONNECTING);
+    assert!(menu.absorb_session_failure(&error));
+    assert!(menu.take_join_intent().is_some());
+    menu.observe_session(Default::default());
+    menu.cancel_join();
+    assert_eq!(menu.screen(), MenuScreen::Servers);
+}
+
+#[test]
+fn saved_server_retries_are_cancellable_and_ignore_unrelated_kicks() {
+    for (reason, retry) in [
+        ("ServerFull", true),
+        ("disconnectionScreen.serverFull", true),
+        (
+            "§cKicked whilst connecting to game2: §rThis game is full",
+            true,
+        ),
+        ("Kicked whilst connecting to game2: Banned", false),
+        ("This game is full. You are banned.", false),
+        ("NotAuthenticated", false),
+    ] {
+        let mut menu = MenuRuntime::new(true, 2, "Player".into());
+        menu.catalog.servers = vec![super::SavedServer {
+            name: "Fixture".into(),
+            address: "entry.invalid:19132".into(),
+            favorite: false,
+            last_joined_unix: 0,
+        }]
+        .into();
+        menu.activate(MenuAction::PlaySaved(0));
+        menu.take_join_intent().unwrap();
+        menu.observe_session(CONNECTING);
+        let error = launcher::menu::disconnect::from_server(reason);
+        assert!(menu.absorb_session_failure(&error));
+        menu.observe_session(Default::default());
+        assert_eq!(menu.is_connecting(), retry, "{reason}");
+        if retry {
+            menu.activate(MenuAction::AddBack);
+            assert!(menu.take_disconnect_request());
+            menu.cancel_join();
+            assert!(menu.view().disconnect_message.is_none());
+        } else {
+            assert_eq!(
+                menu.view().disconnect_message.as_deref(),
+                Some(error.as_str())
+            );
+        }
+        assert!(menu.take_join_intent().is_none());
+    }
+}
+
+#[test]
+fn full_game_cannot_resume_a_finished_or_replaced_join() {
+    for change_account in [true, false] {
+        let mut menu = MenuRuntime::new(true, 2, "Player".into());
+        menu.request_server_connect("entry.invalid".into(), true);
+        let mut intent = menu.take_join_intent().unwrap();
+        menu.observe_session(CONNECTING);
+        if change_account {
+            menu.catalog.feeds.account_active_id = Some("other".into());
+        } else {
+            menu.show_world();
+            intent.address = "transfer.invalid".into();
+            intent.requires_server_trust = true;
+            menu.remember_retry_target(&intent);
+        }
+        assert!(
+            menu.absorb_session_failure(&launcher::menu::disconnect::from_server("ServerFull"))
+        );
+        assert!(menu.take_join_intent().is_none());
     }
 }

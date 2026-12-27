@@ -116,6 +116,7 @@ impl MenuRuntime {
 
     /// The session is live: the menu gives way to the world.
     pub fn show_world(&mut self) {
+        self.clear_server_route();
         self.clear_shader_preview();
         self.apply_global_resources_on_leave();
         self.reset_death();

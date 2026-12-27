@@ -105,6 +105,13 @@ closes_when = "Each server accepts the same sequence."
 
 # Joins and transfers
 [[gap]]
+id = "networking-full-game-routing"
+kind = "unverified"
+paths = ["crates/client-shell/src/menu/reconnect.rs", "core/launcher/service.go"]
+summary = "Two fresh server-list joins after a full-game rejection are a Cinnabar fallback without live Snowball Showdown acceptance."
+closes_when = "A full assignment followed by an available one and a persistently full game are compared with retail, including cancellation and join timing."
+
+[[gap]]
 id = "networking-online-acceptance"
 kind = "unverified"
 paths = ["core/proxy/targets.go", "crates/client-session/src"]

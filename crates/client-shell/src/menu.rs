@@ -394,6 +394,9 @@ impl MenuRuntime {
         if !self.launcher {
             return false;
         }
+        if self.retry_full_game(error) {
+            return true;
+        }
         self.show_session_origin(MenuScreen::Play);
         self.nav.hovered = None;
         self.nav.pressed = None;
@@ -588,12 +591,12 @@ impl MenuRuntime {
                     self.catalog.servers[index].last_joined_unix = now_unix();
                     let address = self.catalog.servers[index].address.clone();
                     self.save_servers();
-                    self.request_connect(address);
+                    self.request_server_connect(address, false);
                 }
             }
             MenuAction::PlayFeatured(index) => {
                 if let Some(server) = self.catalog.featured.get(index) {
-                    self.request_featured_connect(server.address.clone());
+                    self.request_server_connect(server.address.clone(), true);
                 }
             }
             MenuAction::RealmMembership(action) => self.activate_realm_membership(action),
@@ -856,6 +859,7 @@ impl MenuRuntime {
         self.stop_catalog();
         self.hold_join_for_sign_in();
         intent.auth_cache = self.launcher_auth_cache();
+        self.clear_server_route();
         self.remember_retry_target(&intent);
         self.play.local_world_joined = false;
         self.play.intents.join = Some(intent);

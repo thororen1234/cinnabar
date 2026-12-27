@@ -214,8 +214,10 @@ impl MenuRuntime {
             match event {
                 AccountEvent::Auth(state) => self.apply_control_auth(state),
                 AccountEvent::Disconnected { reason } => {
-                    self.play.disconnect_message =
-                        Some(launcher::menu::disconnect::from_server(&reason));
+                    let error = launcher::menu::disconnect::from_server(&reason);
+                    if !super::reconnect::full_game(&error) {
+                        self.play.disconnect_message = Some(error);
+                    }
                 }
             }
         }
@@ -792,6 +794,37 @@ mod tests {
             restarted.answers.is_empty(),
             "a retired core's answer reached its replacement"
         );
+    }
+
+    #[test]
+    fn late_full_game_reports_cannot_reopen_a_finished_retry() {
+        let mut menu = MenuRuntime::new(true, 2, "Steve".into());
+        menu.request_server_connect("entry.invalid".into(), true);
+        menu.take_join_intent().unwrap();
+        menu.observe_session(client_state::SessionStatus {
+            connecting: true,
+            owns_directory: false,
+        });
+        let reason = "This game is full";
+        menu.absorb_session_failure(&launcher::menu::disconnect::from_server(reason));
+        menu.take_join_intent().unwrap();
+        menu.show_world();
+        menu.observe_session(Default::default());
+        let mut control = Fake {
+            events: vec![AccountEvent::Disconnected {
+                reason: reason.into(),
+            }],
+            signed_out: false,
+        };
+        menu.sync_account_control(&mut control);
+        assert!(menu.view().disconnect_message.is_none());
+        assert!(menu.take_join_intent().is_none());
+        menu.cancel_join();
+        control.events.push(AccountEvent::Disconnected {
+            reason: reason.into(),
+        });
+        menu.sync_account_control(&mut control);
+        assert!(menu.view().disconnect_message.is_none());
     }
 
     #[test]
